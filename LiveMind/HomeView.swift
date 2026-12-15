@@ -363,7 +363,6 @@ struct HomeView: View {
     /// Search: pull the page down past its top and it comes in. 0 is away, 1 is open.
     @State private var searchPull: CGFloat = 0
     @State private var searching = false
-    @State private var selectedPing: PingDetail?
 
     /// The inbox as it stands at the moment being shown.
     private var inbox: [Actionable] {
@@ -388,12 +387,17 @@ struct HomeView: View {
                     }
                     .padding(.top, 8)
                     .modifier(FadesUnderEdge(scroll: band))
-                    MomentMenu(moment: $moment, log: log, onLockScreen: onLockScreen,
-                               onTap: { selectedPing = ContextHeadline(log: log, moment: moment).ping }, onTasks: { viewAll = true }) {
-                        ContextHeadline(log: log, moment: moment)
+                    MomentMenu(moment: $moment, log: log, onLockScreen: onLockScreen, onTap: {
+                        guard log.feed == .loaded, !inbox.isEmpty else { return }
+                        Haptics.light()
+                        viewAll = true
+                    }, onTasks: { viewAll = true }) {
+                        showsPrompt ? HomeHeadline.firstOpen
+                            : log.fresh ? HomeHeadline.listening
+                            : HomeHeadline(moment: moment, inbox: inbox)
                     }
-                    .padding(.top, 22)
-                    .padding(.bottom, 20)
+                    .padding(.top, 14)
+                    .padding(.bottom, LM.section)
                     .modifier(FadesUnderEdge(scroll: band))
 
                     LiveActions(log: log)
@@ -493,35 +497,6 @@ struct HomeView: View {
                              onTriage: triage,
                              onDoIt: { doing = $0 },
                              onBack: { viewAll = false })
-            }
-            .sheet(item: $selectedPing) { ping in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        HStack {
-                            Label(ping.kind, systemImage: ping.url == nil ? "waveform" : "text.magnifyingglass")
-                                .font(.lm(.headline))
-                            Spacer()
-                            Button("Close", systemImage: "xmark") { selectedPing = nil }
-                                .labelStyle(.iconOnly).frame(width: 44, height: 44)
-                        }
-                        Text(ping.headline).font(.display(23, .medium))
-                        if !ping.quote.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(ping.session).font(.lm(.footnote, .medium)).foregroundStyle(LM.ink2)
-                                Text("“\(ping.quote)”").font(.lm(.body))
-                            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(LM.paper, in: .rect(cornerRadius: 18))
-                        }
-                        if let url = ping.url {
-                            Link(destination: url) {
-                                HStack {
-                                    Text(ping.source)
-                                    Image(systemName: "arrow.up.right")
-                                }.font(.lm(.subheadline, .medium)).frame(minHeight: 44)
-                            }
-                        }
-                    }.padding(24).foregroundStyle(LM.ink)
-                }.presentationDetents([.medium, .large]).presentationBackground(Color.white)
             }
             .sheet(item: $opened) { item in
                 ActionDetail(item: item, onComplete: { triage(item, .done) })

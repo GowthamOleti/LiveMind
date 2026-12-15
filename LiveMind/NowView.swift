@@ -337,7 +337,7 @@ struct MomentMenu<Label: View>: View {
             onTap()
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Opens the live ping. Hold for tasks and demo options.")
+        .accessibilityHint("Opens your tasks. Hold for demo options.")
     }
 }
 
