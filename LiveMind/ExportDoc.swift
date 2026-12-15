@@ -522,6 +522,7 @@ struct ExportDocSheet: View {
         .padding(.bottom, 6)
         .background(.white)
         .presentationDetents([.height(640)])
+        .presentationBackground(Color.white)
         .presentationCornerRadius(40)
         .quickLookPreview($looking)
     }

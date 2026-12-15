@@ -119,7 +119,7 @@ enum Moments {
     static let meeting = Moment(
         id: "fri-meeting", menuLabel: "Friday, 3:24 PM", day: "Friday", date: "Fri 11 Dec", clock: "3:24 PM",
         mode: "In a meeting", greeting: "Good afternoon, Gowtham",
-        line: "Roadmap sync until 3:45, then gym at 6.",
+        line: "Roadmap sync until 3:45, then gym at 6:30.",
         hero: workday.hero, beats: workday.beats, ahead: workday.ahead)
 
     static let gym = Moment(
@@ -259,6 +259,7 @@ struct MomentMenu<Label: View>: View {
     var onLockScreen: () -> Void
     /// What a tap on the label does. Holding it still opens the menu.
     var onTap: () -> Void = {}
+    var onTasks: () -> Void
     @ViewBuilder var label: () -> Label
 
     enum Feed: String, CaseIterable {
@@ -291,6 +292,7 @@ struct MomentMenu<Label: View>: View {
 
     var body: some View {
         Menu {
+            Button("View tasks", systemImage: "checklist", action: onTasks)
             Picker("See LiveMind at", selection: Binding(
                 get: { moment },
                 set: { m in
@@ -310,15 +312,6 @@ struct MomentMenu<Label: View>: View {
             Section("Prototype states") {
                 Picker("Home feed", selection: feed) {
                     ForEach(Feed.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.menu)
-                Picker("Important", selection: Binding(
-                    get: { log.important },
-                    set: { style in
-                        Haptics.selection()
-                        withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { log.important = style }
-                    })) {
-                    ForEach(ImportantStyle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.menu)
                 Picker("Flight ticket", selection: Binding(
@@ -344,7 +337,7 @@ struct MomentMenu<Label: View>: View {
             onTap()
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Opens everything in Important. Hold to change the moment being shown")
+        .accessibilityHint("Opens the live ping. Hold for tasks and demo options.")
     }
 }
 

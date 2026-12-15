@@ -188,6 +188,7 @@ struct LiveItemRow: View {
     @Environment(LiveLog.self) private var log
     /// "Do it" was tapped: the AI apps are showing in the row.
     @State private var choosing = false
+    @State private var showingSteps = false
     @State private var opening: HandoffOption?
     @Environment(\.reveal) private var reveal
     @Environment(\.rowBleed) private var bleed
@@ -234,6 +235,15 @@ struct LiveItemRow: View {
                     .font(.lm(.subheadline))
                     .foregroundStyle(LM.ink2)
                     .fixedSize(horizontal: false, vertical: true)
+                if !item.chain.isEmpty {
+                    Button("View \(item.chain.count) steps", systemImage: "list.number") {
+                        showingSteps = true
+                    }
+                    .font(.lm(.subheadline, .medium))
+                    .buttonStyle(.plain)
+                    .padding(.vertical, 6)
+                    .sheet(isPresented: $showingSteps) { ChainPage(item: item, log: log) }
+                }
                 if let source = item.source {
                     Button { onAct(item) } label: {
                         Label(source, systemImage: "link")

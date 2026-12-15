@@ -60,7 +60,7 @@ struct NotificationsSheet: View {
                 .padding(.bottom, 32)
             }
             .scrollIndicators(.hidden)
-            .background(LM.paper)
+            .background(Color.white)
             .navigationTitle("Notifications")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -71,6 +71,7 @@ struct NotificationsSheet: View {
         }
         .tint(LM.ink)
         .presentationDetents([.medium, .large])
+        .presentationBackground(Color.white)
         .presentationDragIndicator(.visible)
     }
 

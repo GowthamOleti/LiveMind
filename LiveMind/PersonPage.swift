@@ -131,53 +131,60 @@ struct PersonPage: View {
 // MARK: - People
 
 /// Everyone LiveMind has heard you with. A person opens their page.
+struct PeopleList: View {
+    @Environment(LiveLog.self) private var log
+    let onOpen: (Person) -> Void
+
+    var body: some View {
+        let people = log.joined.reversed() + People.all
+        // One card of rows, the same row every other list in the app uses.
+        VStack(spacing: 0) {
+            ForEach(people) { p in
+                Button {
+                    Haptics.soft()
+                    onOpen(p)
+                } label: {
+                    HStack(spacing: 12) {
+                        Avatar(person: p, size: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.name)
+                                .font(.lm(.callout, .medium))
+                                .foregroundStyle(LM.ink)
+                                .lineLimit(1)
+                            Text(p.relation)
+                                .font(.lm(.footnote))
+                                .foregroundStyle(LM.ink3)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(LM.ink3)
+                    }
+                    .padding(.horizontal, LM.page)
+                    .padding(.vertical, 12)
+                    .frame(minHeight: 68)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                if p.id != people.last?.id {
+                    Rectangle().fill(LM.hairline).frame(height: 0.5)
+                        .padding(.leading, LM.page + 44 + 12).padding(.trailing, LM.page)
+                }
+            }
+        }
+        .softCard(radius: 24)
+    }
+}
+
 struct PeopleView: View {
     var onBack: () -> Void
     @State private var open: Person?
-    @Environment(LiveLog.self) private var log
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                // Anyone added from a "new voice" prompt comes first: they are the newest.
-                let people = log.joined.reversed() + People.all
-                // One card of rows, the same row every other list in the app uses.
-                VStack(spacing: 0) {
-                    ForEach(people) { p in
-                        Button {
-                            Haptics.soft()
-                            open = p
-                        } label: {
-                            HStack(spacing: 12) {
-                                Avatar(person: p, size: 44)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(p.name)
-                                        .font(.lm(.callout, .medium))
-                                        .foregroundStyle(LM.ink)
-                                        .lineLimit(1)
-                                    Text(p.relation)
-                                        .font(.lm(.footnote))
-                                        .foregroundStyle(LM.ink3)
-                                        .lineLimit(1)
-                                }
-                                Spacer(minLength: 8)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(LM.ink3)
-                            }
-                            .padding(.horizontal, LM.page)
-                            .padding(.vertical, 12)
-                            .frame(minHeight: 68)
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        if p.id != people.last?.id {
-                            Rectangle().fill(LM.hairline).frame(height: 0.5)
-                                .padding(.leading, LM.page + 44 + 12).padding(.trailing, LM.page)
-                        }
-                    }
-                }
-                .softCard(radius: 24)
+                PeopleList { open = $0 }
                 .padding(.horizontal, LM.page)
                 .padding(.top, 12)
                 .padding(.bottom, 40)
@@ -203,31 +210,42 @@ struct DigestsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(days.reversed()) { day in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(day.title)
-                                .font(.lm(.title3, .semibold))
-                                .foregroundStyle(LM.ink)
-                            // "Wednesday · Dec 9", not "Wednesday · Wednesday, Dec 9".
-                            Text(day.date.hasPrefix(day.title + ", ")
-                                 ? String(day.date.dropFirst(day.title.count + 2))
-                                 : day.date)
-                                .font(.lm(.subheadline))
-                                .foregroundStyle(LM.ink3)
-                        }
-                        .padding(.top, 32)
-                        .padding(.bottom, 16)
-                        DigestRow(day: day, onAsk: { onAsk(day) }, labelled: false)
-                    }
-                }
+                DigestList(days: days, onAsk: onAsk)
+                .padding(.top, 16)
                 .padding(.horizontal, LM.page)
-                .padding(.bottom, 40)
+                .padding(.bottom, CaptureDock.clearance)
             }
             .scrollIndicators(.hidden)
             .background(LM.paper.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { BackItem(title: "Digest", action: onBack) }
+            .toolbar { BackItem(title: "Digests", action: onBack) }
+        }
+    }
+}
+
+
+struct DigestList: View {
+    let days: [DayDigest]
+    let onAsk: (DayDigest) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(days.reversed()) { day in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(day.title)
+                        .font(.lm(.title3, .semibold))
+                        .foregroundStyle(LM.ink)
+                    // "Wednesday · Dec 9", not "Wednesday · Wednesday, Dec 9".
+                    Text(day.date.hasPrefix(day.title + ", ")
+                         ? String(day.date.dropFirst(day.title.count + 2))
+                         : day.date)
+                        .font(.lm(.subheadline))
+                        .foregroundStyle(LM.ink3)
+                }
+                .padding(.top, day.id == days.last?.id ? 0 : 28)
+                .padding(.bottom, 16)
+                DigestRow(day: day, onAsk: { onAsk(day) }, labelled: false)
+            }
         }
     }
 }

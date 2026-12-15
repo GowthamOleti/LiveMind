@@ -34,7 +34,6 @@ struct RecordingView: View {
         nonmutating set { playback.speed = newValue }
     }
     @State private var tab: Tab = .summary
-    @State private var collapsed = false
     /// The found items, opened out under High, Medium and Low priority.
     @State private var showAll = false
 
@@ -43,19 +42,14 @@ struct RecordingView: View {
 
     /// Who is on this memory, with anyone added since.
     private var people: [Person] { log.people(in: memory) }
-    /// Who could still be added.
-    private var choices: [AddPeople.Choice] {
-        People.toAdd(to: memory, with: people, heard: found.map { "\($0.title) \($0.said)" })
+    private var participants: [Person] {
+        var seen = Set<Person.ID>()
+        return (memory.people + log.joined + People.all + people).filter { seen.insert($0.id).inserted }
     }
-    /// Counts up each time the pill opens, to bring it up the page.
-    @State private var makeRoom = 0
-    /// Counts up each time the faces are tapped, to open the pill for editing.
-    @State private var editPeople = 0
+
     /// The meeting as a document, while its export sheet is up.
     @State private var exporting: DocDraft?
 
-    private let heroHeight: CGFloat = 300
-    private let sheetRadius: CGFloat = 32
 
     private var duration: Double { Double(memory.seconds) }
     private var lines: [Memory.Line] { memory.lines }
@@ -71,35 +65,16 @@ struct RecordingView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 0) {
-                    hero
-                    content
-                        .padding(.horizontal, LM.page)
-                        .padding(.top, 28)
-                        .padding(.bottom, 32)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.white, in: UnevenRoundedRectangle(
-                            topLeadingRadius: sheetRadius, topTrailingRadius: sheetRadius, style: .continuous))
-                        .padding(.top, -sheetRadius)
-                }
+                content
+                    .padding(.horizontal, LM.page)
+                    .padding(.bottom, 32)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.hidden)
-            .onScrollGeometryChange(for: Bool.self) { geo in
-                geo.contentOffset.y + geo.contentInsets.top > heroHeight - 110
-            } action: { _, isCollapsed in
-                withAnimation(.snappy(duration: 0.25)) { collapsed = isCollapsed }
-            }
             .onChange(of: activeLine) { _, i in
                 // Follow along in the transcript while it plays.
                 guard playing, tab == .transcript, let i else { return }
                 withAnimation(.smooth(duration: 0.5)) { proxy.scrollTo("line-\(i)", anchor: .center) }
-            }
-            .onChange(of: makeRoom) {
-                // The pill opens downwards: bring it far enough up the page that all
-                // of it shows, and no further, so the title stays above it.
-                withAnimation(.smooth(duration: 0.45)) {
-                    proxy.scrollTo("add-people", anchor: UnitPoint(x: 0.5, y: 0.57))
-                }
             }
             .onChange(of: tab) { _, t in
                 // Opening the transcript mid-playback lands on the line being spoken.
@@ -110,156 +85,78 @@ struct RecordingView: View {
                 }
             }
         }
-        .ignoresSafeArea(edges: .top)
+        .safeAreaInset(edge: .top, spacing: 0) { topBar }
         .background(.white)
-        .overlay(alignment: .top) { topBar }
         .safeAreaBar(edge: .bottom) { if memory.audio { player } }
         .sensoryFeedback(.selection, trigger: activeMoment)
         .sheet(item: $exporting) { ExportDocSheet(draft: $0) }
     }
 
-    // MARK: Hero
-
-    private var hero: some View {
-        GeometryReader { g in
-            let pull = max(0, g.frame(in: .scrollView).minY)
-            SceneImage(illo: memory.art, anchor: .center)
-                .frame(width: g.size.width, height: heroHeight + pull)
-                .offset(y: -pull)
-                .overlay(alignment: .bottomLeading) {
-                    HStack(spacing: 6) {
-                        Image(systemName: memory.audio ? "waveform" : "doc.text").font(.lm(.caption, .semibold))
-                        Text(memory.audio ? memory.lengthLabel : "Notes only").font(.lm(.footnote, .semibold))
-                    }
-                    .foregroundStyle(LM.ink)
-                    .padding(.horizontal, 12)
-                    .frame(height: 32)
-                    .glassEffect(.regular.tint(.white.opacity(0.7)), in: .capsule)
-                    .padding(.leading, LM.page)
-                    .padding(.bottom, sheetRadius + 14)
-                }
-        }
-        .frame(height: heroHeight)
-    }
-
     private var topBar: some View {
-        ZStack(alignment: .top) {
-            if collapsed {
-                VStack(spacing: 0) {
-                    Color.white
-                    Rectangle().fill(LM.hairline).frame(height: 0.5)
-                }
-                .frame(height: 76)
-                .overlay(alignment: .leading) {
-                    Text(memory.title)
-                        .font(.lm(.headline))
-                        .foregroundStyle(LM.ink)
-                        .lineLimit(1)
-                        .padding(.leading, LM.page)
-                        .padding(.trailing, 130)
-                        .padding(.top, 2)
-                }
-                .transition(.opacity)
-            }
-            GlassEffectContainer(spacing: 10) {
-                HStack(spacing: 10) {
-                    Spacer()
-                    Menu {
-                        Button("Export as doc", systemImage: "doc.text") {
-                            Haptics.light()
-                            exporting = .meeting(memory, day: dayLabel, people: people, found: found)
-                        }
-                        Button("Share audio", systemImage: "waveform") { Haptics.light() }
-                        Button("Delete recording", systemImage: "trash", role: .destructive) { Haptics.light() }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(LM.ink)
-                            .frame(width: 44, height: 44)
+        HStack(spacing: 2) {
+            Text(memory.title)
+                .font(.display(25, .semibold))
+                .tracking(-0.65)
+                .foregroundStyle(LM.ink)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            Menu {
+                Menu("Manage people", systemImage: "person.2") {
+                    ForEach(participants) { person in
+                        Toggle(person.name, isOn: Binding(
+                            get: { people.contains(person) },
+                            set: { included in
+                                if included { log.add([person], to: memory) }
+                                else { log.remove([person], from: memory) }
+                            }
+                        ))
                     }
-                    .glassEffect(.regular.tint(.white.opacity(0.6)).interactive(), in: .circle)
-                    .accessibilityLabel("More")
-
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(LM.ink)
-                            .frame(width: 44, height: 44)
-                    }
-                    .glassEffect(.regular.tint(.white.opacity(0.6)).interactive(), in: .circle)
-                    .accessibilityLabel("Close")
                 }
+                Button("Export as doc", systemImage: "doc.text") {
+                    Haptics.light()
+                    exporting = .meeting(memory, day: dayLabel, people: people, found: found)
+                }
+                Button("Share audio", systemImage: "waveform") { Haptics.light() }
+                Button("Delete recording", systemImage: "trash", role: .destructive) { Haptics.light() }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(LM.ink)
+                    .frame(width: 44, height: 44)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
+            .accessibilityLabel("More")
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(LM.ink)
+                    .frame(width: 44, height: 44)
+            }
+            .background(LM.surface, in: Circle())
+            .accessibilityLabel("Close")
         }
+        .padding(.leading, LM.page)
+        .padding(.trailing, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 2)
+        .background(Color.white)
     }
 
     // MARK: Content
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("\(dayLabel.isEmpty ? "" : dayLabel.uppercased() + " · ")\(memory.start) – \(memory.end)")
-                .font(.lm(.caption, .semibold))
-                .tracking(0.8)
-                .foregroundStyle(LM.ink3)
-
-            Text(memory.title)
-                .font(.display(30))
-                .tracking(-0.9)
-                .foregroundStyle(LM.ink)
-                .padding(.top, 8)
-
-            if !memory.people.isEmpty {
-                // The faces and the pill move as one: opening the pill brings both
-                // up the page, so the faces are in view when they change.
-                VStack(alignment: .leading, spacing: 0) {
-                    if !people.isEmpty {
-                        // Tapping the faces opens the pill on who is here, to take people off.
-                        Button {
-                            editPeople += 1
-                        } label: {
-                            HStack(spacing: 10) {
-                                // Like AvatarStack, but a face arrives and leaves the kit's way.
-                                HStack(spacing: -26 * 0.22) {
-                                    ForEach(people) { p in
-                                        Avatar(person: p, size: 26)
-                                            .transition(.mfBlur(.liveMind, radius: 6, scale: 0.3))
-                                    }
-                                }
-                                Text(withNames)
-                                    .font(.lm(.subheadline))
-                                    .foregroundStyle(LM.ink2)
-                                    .lineLimit(1)
-                                    .contentTransition(.opacity)
-                            }
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(BrinkPressStyle())
-                        .padding(.vertical, -6)
-                        .padding(.bottom, 12)
-                        .transition(.mfBlur(.liveMind, radius: 6, scale: 0.9))
-                        .accessibilityLabel(withNames)
-                        .accessibilityHint("Edit who is on this")
-                    }
-
-                    AddPeople(choices: choices, people: people, editRequests: editPeople,
-                              onOpen: { makeRoom += 1 },
-                              onAdd: { new in
-                                  withAnimation(MFTheme.liveMind.spring(.pop)) { log.add(new, to: memory) }
-                              },
-                              onRemove: { gone in
-                                  withAnimation(MFTheme.liveMind.spring(.snap)) { log.remove(gone, from: memory) }
-                              })
-                }
-                .padding(.top, 12)
-                // Above what follows, so the pill's sparks and its open tray are not covered.
-                .zIndex(2)
-                .id("add-people")
+            TimelineView(.periodic(from: .now, by: memory.live ? 1 : 86400)) { context in
+                let date = dayLabel.components(separatedBy: ", ").last ?? dayLabel
+                let time = memory.timing(at: context.date, log: log)
+                Text([date, time, memory.audio ? "" : "Notes only"].filter { !$0.isEmpty }.joined(separator: "  ·  "))
+                    .font(.lm(.footnote))
+                    .foregroundStyle(LM.ink2)
+                    .monospacedDigit()
             }
 
-            tabPicker.padding(.top, 24)
+            tabPicker.padding(.top, 18)
 
             Group {
                 switch tab {
@@ -272,38 +169,29 @@ struct RecordingView: View {
         }
     }
 
-    private var withNames: String {
-        let names = people.map { $0.name.components(separatedBy: " ").first ?? $0.name }
-        switch names.count {
-        case 1: return "With \(names[0])"
-        case 2: return "With \(names[0]) and \(names[1])"
-        case 3: return "With \(names[0]), \(names[1]) and \(names[2])"
-        // Past three the line would not fit beside the faces.
-        default: return "With \(names[0]), \(names[1]) and \(names.count - 2) more"
-        }
-    }
-
     private var tabPicker: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 26) {
             ForEach(Tab.allCases, id: \.self) { t in
                 Button {
+                    guard t != tab else { return }
                     Haptics.selection()
-                    withAnimation(.snappy) { tab = t }
+                    withAnimation(.snappy(duration: 0.22)) { tab = t }
                 } label: {
                     Text(t.rawValue)
-                        .font(.lm(.subheadline, .semibold))
-                        .foregroundStyle(tab == t ? .white : LM.ink)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 38)
-                        .background(PickSurface(on: tab == t, off: .none))
-                        .contentShape(Capsule())
+                        .font(.lm(.callout, .medium))
+                        .foregroundStyle(tab == t ? LM.ink : LM.ink2)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        .overlay(alignment: .bottom) {
+                            if tab == t { Capsule().fill(LM.ink).frame(height: 2) }
+                        }
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(tab == t ? .isSelected : [])
             }
+            Spacer(minLength: 0)
         }
-        .padding(4)
-        .well()
+        .background(alignment: .bottom) { Divider() }
     }
 
     // MARK: Summary
@@ -311,9 +199,8 @@ struct RecordingView: View {
     private var summary: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(memory.summary)
-                .font(.lm(.title3, .medium))
-                .tracking(-0.3)
-                .lineSpacing(3)
+                .font(.lm(.body))
+                .lineSpacing(4)
                 .foregroundStyle(LM.ink)
 
             if !found.isEmpty { foundSection.padding(.top, 24) }
@@ -410,7 +297,7 @@ struct RecordingView: View {
 
     private func sectionTitle(_ s: String) -> some View {
         Text(s)
-            .font(.lm(.title3, .semibold)).tracking(-0.3)
+            .font(.lm(.headline, .semibold)).tracking(-0.2)
             .foregroundStyle(LM.ink)
     }
 

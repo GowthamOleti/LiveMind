@@ -169,6 +169,7 @@ struct AgentPickSheet: View {
         .padding(.bottom, 6)
         .background(.white)
         .presentationDetents([.height(416)])
+        .presentationBackground(Color.white)
         .presentationCornerRadius(40)
     }
 }

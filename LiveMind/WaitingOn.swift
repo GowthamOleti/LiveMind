@@ -223,6 +223,7 @@ struct WaitingSheet: View {
         .padding(.bottom, 6)
         .background(.white)
         .presentationDetents([.height(470)])
+        .presentationBackground(Color.white)
         .presentationCornerRadius(40)
     }
 

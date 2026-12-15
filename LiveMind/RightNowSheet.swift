@@ -54,6 +54,7 @@ struct RightNowSheet: View {
         .padding(.top, 20)
         .background(.white)
         .presentationDetents([.height(388)])
+        .presentationBackground(Color.white)
         .presentationCornerRadius(40)
         .onAppear { shown = true }
     }

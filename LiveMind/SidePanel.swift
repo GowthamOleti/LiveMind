@@ -340,6 +340,7 @@ struct GetMoreSheet: View {
         .padding(.bottom, 16)
         .background(.white)
         .presentationDetents([.height(380)])
+        .presentationBackground(Color.white)
         .presentationCornerRadius(40)
     }
 }
@@ -378,6 +379,7 @@ struct GiftSheet: View {
         .padding(.bottom, 16)
         .background(.white)
         .presentationDetents([.height(380)])
+        .presentationBackground(Color.white)
         .presentationCornerRadius(40)
     }
 }
@@ -583,42 +585,54 @@ struct ProjectsView: View {
     }
 }
 
-/// Every project as a card. Tapping one asks what is new on it.
+/// Home owns the scroll view. Only a project detail needs a new destination.
 struct ProjectCards: View {
     @Environment(LiveLog.self) private var log
+    @State private var making = false
 
     var body: some View {
         VStack(spacing: LM.gap) {
-            ForEach(Project.all) { p in
-                Button {
-                    Haptics.light()
-                    log.ask = AskRequest(question: "What's the latest on \(p.title)?",
-                                         qa: AskQA(answer: p.note + " That comes from \(p.memories) memories this week.",
-                                                   steps: ["Gathering everything about \(p.title)", "Reading \(p.memories) memories", "Checking what's still open"],
-                                                   citations: [AskCitation(art: p.art, title: p.title, when: "This week")]))
+            ForEach(log.projects) { project in
+                NavigationLink {
+                    ProjectPage(project: project)
+                        .toolbar(.visible, for: .navigationBar)
                 } label: {
                     HStack(spacing: 12) {
-                        SceneImage(illo: p.art)
-                            .frame(width: 52, height: 52)
-                            .tile(radius: 16)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(p.title)
-                                .font(.lm(.headline, .medium))
-                                .foregroundStyle(LM.ink)
-                                .lineLimit(1)
-                            Text(p.note)
-                                .font(.lm(.footnote, .medium))
-                                .foregroundStyle(LM.ink3)
-                                .lineLimit(1)
+                        Image(systemName: "folder")
+                            .font(.system(size: 20, weight: .medium))
+                            .frame(width: 42, height: 42)
+                            .background(LM.surface, in: .rect(cornerRadius: 13))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(project.title).font(.lm(.headline, .medium))
+                            if !project.note.isEmpty {
+                                Text(project.note)
+                                    .font(.lm(.subheadline))
+                                    .foregroundStyle(LM.ink2)
+                                    .lineLimit(2)
+                            }
                         }
-                        Spacer(minLength: 8)
-                        AvatarStack(people: p.people, size: 24)
+                        .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(LM.ink3)
                     }
-                    .padding(12)
+                    .padding(16)
                     .softCard(radius: 24)
                 }
                 .buttonStyle(BrinkPressStyle())
             }
+            Button { making = true } label: {
+                Label("New project", systemImage: "plus")
+                    .font(.lm(.callout, .medium))
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .softCard(radius: 24)
+            }
+            .buttonStyle(BrinkPressStyle())
+        }
+        .foregroundStyle(LM.ink)
+        .sheet(isPresented: $making) {
+            NewProjectSheet { name, rule in log.makeProject(named: name, rule: rule) }
         }
     }
 }

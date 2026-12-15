@@ -197,7 +197,7 @@ extension People {
 /// and what gets found in it.
 struct LiveSession: Identifiable {
     enum Step {
-        case hear(Person?, String)
+        case hear(Person?, String, topic: String? = nil)
         case working(String)
         case found(String)
     }
@@ -363,16 +363,17 @@ extension LiveSession {
         ],
         already: ["agenda", "digest"],
         steps: [
-            .hear(People.daniel, "Where are we on the home PRD? Leadership reads it on Monday."),
+            .hear(People.daniel, "How does Granola handle different meeting formats?", topic: "meeting templates"),
+            .hear(People.daniel, "Where are we on the home PRD? Leadership reads it on Monday.", topic: "the Home redesign"),
             .working("Monday's leadership review"),
             .found("kochi"),
             .hear(People.daniel, "Can you loop in Aradhana before the review?"),
             .working("Looping in Aradhana"),
             .found("aradhana"),
-            .hear(nil, "Yes. I'll get back to Kunal on the onboarding copy today."),
+            .hear(nil, "Yes. I'll get back to Kunal on the onboarding copy today.", topic: "onboarding copy"),
             .working("A reply to Kunal"),
             .found("kunal"),
-            .hear(nil, "Remind me to book the room for Monday's review."),
+            .hear(nil, "Remind me to book the room for Monday's review.", topic: "Monday’s review"),
             .working("Your trigger word"),
             .found("remind"),
             .hear(People.sana, "Sorry I'm late. Sana, from research."),
@@ -380,8 +381,10 @@ extension LiveSession {
             .found("voice")
         ],
         ambient: [
+            (People.daniel, "Otter only sends a transcript, right?"),
             (People.anmol, "I'll share the motion specs by Wednesday."),
             (People.daniel, "Good. Let's keep the scope where it is."),
+            (People.anmol, "How does Granola handle different meeting formats?"),
             (People.anmol, "The glass treatment needs one more pass on older phones."),
             (nil, "Agreed. I'll note that down for the critique.")
         ])
@@ -419,10 +422,10 @@ extension LiveSession {
         ],
         already: [],
         steps: [
-            .hear(nil, "Note to self. Send Kunal my notes on the onboarding copy tonight."),
+            .hear(nil, "Note to self. Send Kunal my notes on the onboarding copy tonight.", topic: "onboarding copy"),
             .working("Notes for Kunal"),
             .found("note-kunal"),
-            .hear(nil, "And what time is the flight on Sunday again?"),
+            .hear(nil, "And what time is the flight on Sunday again?", topic: "your flight to Kochi"),
             .working("Sunday's flight"),
             .found("note-flight")
         ],
@@ -474,7 +477,16 @@ final class LiveLog {
     var projectRules: [Project.ID: ProjectRule] = [:]
 
     var capture: Capture = .idle
-    var session: LiveSession?
+    var session: LiveSession? {
+        didSet { discussion = nil; shownCueIDs.removeAll() }
+    }
+    @ObservationIgnored var shownCueIDs: Set<String> = []
+    /// Topic cues accompany the demo transcript, independent of suggested tasks.
+    struct Discussion: Equatable {
+        let topic: String
+        let speaker: String?
+    }
+    private(set) var discussion: Discussion?
     /// Everything found so far, oldest first.
     var items: [LiveItem] = []
     var mac: [LiveItem] = LiveSession.macItems
@@ -526,8 +538,6 @@ final class LiveLog {
     var feed: Feed = .loaded
     /// The app as it is before anything has been captured.
     var fresh = UserDefaults.standard.bool(forKey: "firstOpen")
-    /// How Important is drawn on Home. A prototype switch.
-    var important: ImportantStyle = .cards
     /// How a flight's ticket is drawn. A prototype switch.
     var ticket: TicketStyle = .atLaunch
     /// Another device signed in to this account is capturing.
@@ -567,6 +577,11 @@ final class LiveLog {
     // MARK: Reading
 
     func found(in title: String) -> [LiveItem] { items.filter { $0.session == title } }
+    var pendingCues: [LiveItem] {
+        guard active, capture != .summarizing else { return [] }
+        return current.reversed().filter { $0.kind == .task && !$0.done }
+    }
+
     var current: [LiveItem] { session.map { found(in: $0.title) } ?? [] }
 
     /// Seconds captured so far.
@@ -668,6 +683,15 @@ final class LiveLog {
         }
     }
 
+    /// The demo clock stays fixed while a capture runs.
+    private func endTime(from start: String, duration: TimeInterval) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "h:mm a"
+        guard let time = formatter.date(from: start) else { return start }
+        return formatter.string(from: time.addingTimeInterval(duration))
+    }
+
     func stop() {
         guard let s = session, capture != .idle, capture != .summarizing else { return }
         if capture == .capturing { banked += Date().timeIntervalSince(began) }
@@ -685,7 +709,7 @@ final class LiveLog {
             let memory: Memory
             if s.id == "roadmap" {
                 roadmapStopped = true
-                stopClock = clock
+                stopClock = endTime(from: recording.start, duration: banked)
                 memory = roadmapMemory()
             } else {
                 memory = noteMemory(s)
@@ -841,7 +865,7 @@ final class LiveLog {
 
     private func noteMemory(_ s: LiveSession) -> Memory {
         let found = found(in: s.title)
-        var m = Memory(start: clock, end: clock, title: s.title,
+        var m = Memory(start: clock, end: endTime(from: clock, duration: banked), title: s.title,
                        summary: found.isEmpty ? "A short note to yourself. Nothing in it needed you."
                            : "A short note to yourself. " + (found.count == 1 ? "One thing" : "\(found.count) things") + " came out of it.",
                        people: [], art: s.art,
@@ -962,6 +986,9 @@ final class LiveLog {
                 } else {
                     let line = s.ambient[(i - s.steps.count) % s.ambient.count]
                     await say(line.0, line.1)
+                    if !Task.isCancelled, i == s.steps.count, s.id == LiveSession.roadmap.id {
+                        discussion = Discussion(topic: "design details", speaker: nil)
+                    }
                     try? await Task.sleep(for: .seconds(2.6))
                 }
                 if Task.isCancelled { return }
@@ -972,8 +999,13 @@ final class LiveLog {
 
     private func play(_ step: LiveSession.Step, in s: LiveSession) async {
         switch step {
-        case .hear(let person, let text):
+        case .hear(let person, let text, let topic):
             await say(person, text)
+            if text.contains("Granola") { try? await Task.sleep(for: .seconds(5)) }
+            guard !Task.isCancelled, session?.id == s.id else { return }
+            if let topic {
+                discussion = Discussion(topic: topic, speaker: person?.name.split(separator: " ").first.map(String.init))
+            }
             try? await Task.sleep(for: .milliseconds(600))
         case .working(let topic):
             withAnimation(.snappy) { working = topic }

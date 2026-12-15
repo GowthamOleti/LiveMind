@@ -1,56 +1,7 @@
 import SwiftUI
 
-// MARK: - Days in view
-
-/// Which day Memory Lane is on as the page scrolls. The days down the page
-/// write to it; the week strip and the day bar that floats over them read it.
-@Observable final class LaneScroll {
-    /// The day at the top of the page.
-    var current: DayDigest.ID?
-    /// The week strip has scrolled away, so the floating bar stands in for it.
-    var stuck = false
-
-    /// A picked day is being scrolled to: the days passing by do not count.
-    @ObservationIgnored var jumping = false
-    /// Where each day starts on screen.
-    @ObservationIgnored var tops: [DayDigest.ID: CGFloat] = [:]
-    /// Where the week strip ends, and where Memory Lane starts.
-    @ObservationIgnored var stripBottom: CGFloat = .infinity
-    @ObservationIgnored var sectionTop: CGFloat = 0
-    /// Where the page's content starts on screen, before the page has risen.
-    @ObservationIgnored var edge: CGFloat = 0
-
-    /// Read the page again. `line` is where its content starts right now, and a
-    /// day counts once its start is within `lead` of that.
-    func read(days: [DayDigest], line: CGFloat, lead: CGFloat = LaneBar.lift + LaneBar.height + 96) {
-        // The bar comes in as the strip's days pass under where it sits.
-        let away = days.count > 1 && stripBottom < line + 40 + LaneBar.lift
-        if stuck != away { stuck = away }
-        guard !jumping else { return }
-        // Newest first down the page: the furthest day whose start has come up.
-        let day = days.reversed().last { (tops[$0.id] ?? .infinity) <= line + lead } ?? days.last
-        if current != day?.id { current = day?.id }
-    }
-
-    /// The day to show as picked: the one in view, or today.
-    func picked(in days: [DayDigest]) -> DayDigest.ID? {
-        days.contains { $0.id == current } ? current : days.last?.id
-    }
-}
-
-// MARK: - Home section
-
-/// The Home's Memory Lane: the week, then every day down the page, newest
-/// first, each with its own digest and what was captured. Scroll past today
-/// and yesterday comes next. The week follows the day you are reading, and a
-/// tap on a day goes to it.
 struct MemoryLaneSection: View {
     let days: [DayDigest]
-    var lane: LaneScroll
-    var onSeeAll: () -> Void
-    var onPick: (DayDigest) -> Void
-    /// The week as a row of dates above the days. Glance leaves it out.
-    var week = true
     @State private var open: Opened?
 
     struct Opened: Identifiable {
@@ -59,54 +10,16 @@ struct MemoryLaneSection: View {
         var id: Memory.ID { memory.id }
     }
 
-    private func read() { lane.read(days: days, line: lane.edge) }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // The title is the way in to every day, like Important above it.
-            Button(action: onSeeAll) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("Memories")
-                        .font(.lm(.title3, .semibold))
-                        .foregroundStyle(LM.ink)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(LM.ink3)
-                    Spacer()
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Memories. View all")
-
-            if week, days.count > 1, let picked = lane.picked(in: days) {
-                WeekStrip(days: days, selected: picked) { id in
-                    if let day = days.first(where: { $0.id == id }) { onPick(day) }
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY.rounded() } action: { y in
-                    lane.stripBottom = y
-                    read()
+            ForEach(days.reversed()) { day in
+                LaneDay(day: day) { m in
+                    Haptics.soft()
+                    open = Opened(memory: m, day: day.date)
                 }
             }
-
-            VStack(alignment: .leading, spacing: 16) {
-                ForEach(days.reversed()) { day in
-                    LaneDay(day: day) { m in
-                        Haptics.soft()
-                        open = Opened(memory: m, day: day.date)
-                    }
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: { y in
-                        lane.tops[day.id] = y
-                        read()
-                    }
-                }
-            }
-            // Room for the last day to come all the way up.
-            .padding(.bottom, 40)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: { y in
-            lane.sectionTop = y
-        }
+        .padding(.bottom, 40)
         .sheet(item: $open) { o in RecordingView(memory: o.memory, dayLabel: o.day) }
     }
 }
@@ -147,114 +60,6 @@ struct LaneDay: View {
             ForEach(day.memories) { m in
                 MemoryRow(memory: m) { onOpen(m) }
                     .padding(.bottom, 12)
-            }
-        }
-    }
-}
-
-/// The week, small. It floats under the page's edge once the week strip has
-/// scrolled away, and follows the day you are reading.
-struct LaneBar: View {
-    static let height: CGFloat = 54
-    /// The room kept between the page's edge and the bar.
-    static let lift: CGFloat = 10
-
-    let days: [DayDigest]
-    let selected: DayDigest.ID?
-    var onSelect: (DayDigest) -> Void
-    @Namespace private var mark
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(days) { d in
-                let isOn = d.id == selected
-                Button { onSelect(d) } label: {
-                    HStack(spacing: 5) {
-                        Text(d.weekday)
-                            .font(.lm(.footnote, .medium))
-                            .foregroundStyle(isOn ? .white.opacity(0.72) : LM.ink3)
-                        Text("\(d.dayNumber)")
-                            .font(.lm(.subheadline, .semibold))
-                            .foregroundStyle(isOn ? .white : LM.ink)
-                    }
-                    .fixedSize()
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 38)
-                    .background {
-                        if isOn {
-                            LitSurface(kind: .ink, shape: Capsule(), lift: 0.45)
-                                .matchedGeometryEffect(id: "day", in: mark)
-                        }
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(d.date)
-                .accessibilityAddTraits(isOn ? .isSelected : [])
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: Self.height)
-        .glassEffect(.regular.tint(.white.opacity(0.72)), in: .capsule)
-        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: selected)
-    }
-}
-
-struct WeekStrip: View {
-    let days: [DayDigest]
-    let selected: DayDigest.ID
-    var onSelect: (DayDigest.ID) -> Void
-
-    private static let page = RoundedRectangle(cornerRadius: 14, style: .continuous)
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(days) { d in
-                let isOn = d.id == selected
-                Button { onSelect(d.id) } label: {
-                    VStack(spacing: 6) {
-                        // The weekday over the date, the way a calendar page is cut.
-                        // The picked day is that page: an ink header, white under it.
-                        VStack(spacing: 0) {
-                            Text(d.weekday.uppercased())
-                                .font(.lm(.caption2, .bold))
-                                .tracking(0.5)
-                                .foregroundStyle(isOn ? .white : LM.ink3)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 21)
-                                .background {
-                                    if isOn {
-                                        Color(white: 0.085)
-                                            .overlay(LinearGradient(colors: [.white.opacity(0.18), .clear],
-                                                                    startPoint: .top, endPoint: .bottom))
-                                    }
-                                }
-                            Text("\(d.dayNumber)")
-                                .font(.lm(.title3, .semibold))
-                                .foregroundStyle(LM.ink)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 35)
-                        }
-                        .frame(width: 48)
-                        .background(isOn ? Color.white : .clear)
-                        .clipShape(Self.page)
-                        .overlay(Self.page.strokeBorder(LinearGradient(colors: [.white.opacity(0.32), .black.opacity(0.11)],
-                                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1)
-                            .opacity(isOn ? 1 : 0))
-                        .shadow(color: .black.opacity(isOn ? 0.13 : 0), radius: 8, y: 5)
-                        .shadow(color: .black.opacity(isOn ? 0.08 : 0), radius: 1, y: 1)
-                        Circle()
-                            .fill(isOn ? .clear : LM.ink3)
-                            .frame(width: 4, height: 4)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(d.date)
-                .accessibilityAddTraits(isOn ? .isSelected : [])
-                // The first and last days sit on the page's margins, in line
-                // with the cards below; the rest share the room between.
-                if d.id != days.last?.id { Spacer(minLength: 0) }
             }
         }
     }
@@ -380,52 +185,88 @@ struct DigestRow: View {
     }
 }
 
+extension Memory {
+    func timing(at date: Date, log: LiveLog) -> String {
+        if live {
+            let elapsed = LiveLog.time(log.seconds(at: date))
+            let state = log.capture == .capturing ? "Now" : log.capture == .summarizing ? "Ending" : "Paused"
+            return "\(start) – \(state)  ·  \(elapsed)"
+        }
+        if start == end {
+            return "\(start) – \(end)  ·  Under 1 min"
+        }
+        return "\(start) – \(end)  ·  \(lengthLabel)"
+    }
+}
+
 struct MemoryRow: View {
     let memory: Memory
     var onOpen: () -> Void
     @Environment(LiveLog.self) private var log
 
-    /// What still needs you from this memory: its flags and what was found in it.
-    private var openCount: Int {
-        let flags = memory.flags.filter { !log.settled($0) }.count
-        let found = memory.captured ? log.found(in: memory.title).filter { !$0.done }.count : 0
-        return flags + found
+    private var description: String {
+        guard memory.live else { return memory.summary }
+        if log.capture == .summarizing { return "Preparing your recap…" }
+        if let discussion = log.discussion {
+            let speaker = discussion.speaker.map { " with \($0)" } ?? ""
+            return "Discussing \(discussion.topic)\(speaker)."
+        }
+        return memory.summary
     }
 
     var body: some View {
-        Button(action: onOpen) {
-            HStack(spacing: 12) {
-                SceneImage(illo: memory.art)
-                    .frame(width: 52, height: 52)
-                    .tile(radius: 16)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(memory.title)
-                        .font(.lm(.headline, .medium))
-                        .foregroundStyle(LM.ink)
-                        .lineLimit(1)
-                    HStack(spacing: 6) {
-                        Text(memory.start)
-                        Text("·")
-                        Text(memory.live ? "Recording" : memory.audio ? memory.lengthLabel : "Notes")
-                        if openCount > 0 {
-                            Text("·")
-                            Text("\(openCount) open").foregroundStyle(LM.ink)
-                        }
-                    }
-                    .font(.lm(.footnote, .medium))
-                    .foregroundStyle(LM.ink3)
-                    .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if !memory.people.isEmpty { AvatarStack(people: log.people(in: memory), size: 24, limit: 3) }
+        if memory.live && log.capture == .capturing {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                card(time: memory.timing(at: context.date, log: log))
             }
-            // The same box a project sits in.
-            .padding(12)
-            .softCard(radius: 24)
+        } else {
+            card(time: memory.timing(at: .now, log: log))
         }
-        .buttonStyle(BrinkPressStyle())
-        .accessibilityHint("Opens the recording")
+    }
+
+    private func card(time: String) -> some View {
+        ZStack(alignment: .topTrailing) {
+            Button(action: onOpen) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(time)
+                        .font(.lm(.footnote, .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(LM.ink2)
+                        .padding(.trailing, 38)
+                    Text(memory.title)
+                        .font(.lm(.headline, .semibold))
+                        .tracking(-0.25)
+                        .foregroundStyle(LM.ink)
+                        .padding(.top, 8)
+                        .padding(.trailing, 34)
+                    Text(description)
+                        .font(.lm(.subheadline))
+                        .foregroundStyle(LM.ink2)
+                        .lineLimit(2)
+                        .lineSpacing(2)
+                        .padding(.top, 4)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 17)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(BrinkPressStyle())
+            .accessibilityHint("Opens the recording")
+            ShareLink(item: "\(memory.title)\n\(time)\n\n\(description)") {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(LM.ink)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Share \(memory.title)")
+            .padding(.trailing, 8)
+            .padding(.top, 3)
+        }
+        .softCard(radius: 24)
     }
 }
 
@@ -444,81 +285,52 @@ struct MemoriesView: View {
     let days: [DayDigest]
     var onBack: () -> Void = {}
     @State private var open: (memory: Memory, day: String)?
-    @State private var lane = LaneScroll()
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                        ForEach(days.reversed()) { day in
-                            Section {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    // A digest only when the day had enough said in it.
-                                    if day.memories.count >= LaneDay.enough {
-                                        DigestRow(day: day).padding(.bottom, 12)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    ForEach(days.reversed()) { day in
+                        Section {
+                            VStack(alignment: .leading, spacing: 0) {
+                                // A digest only when the day had enough said in it.
+                                if day.memories.count >= LaneDay.enough {
+                                    DigestRow(day: day).padding(.bottom, 12)
+                                }
+                                ForEach(day.memories) { m in
+                                    MemoryRow(memory: m) {
+                                        Haptics.soft()
+                                        open = (m, day.date)
                                     }
-                                    ForEach(day.memories) { m in
-                                        MemoryRow(memory: m) {
-                                            Haptics.soft()
-                                            open = (m, day.date)
-                                        }
-                                        .padding(.bottom, 12)
-                                    }
-                                    Color.clear.frame(height: 12)
+                                    .padding(.bottom, 12)
                                 }
-                                .padding(.horizontal, LM.page)
-                                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: { y in
-                                    lane.tops[day.id] = y
-                                    lane.read(days: days, line: lane.edge, lead: 120)
-                                }
-                            } header: {
-                                // Full width and opaque, so cards scrolling under it never show at the edges.
-                                HStack(alignment: .firstTextBaseline) {
-                                    Text(day.title)
-                                        .font(.lm(.title3, .semibold))
-                                        .foregroundStyle(LM.ink)
-                                    Text(day.date)
-                                        .font(.lm(.subheadline))
-                                        .foregroundStyle(LM.ink3)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, LM.page)
-                                .padding(.vertical, 10)
-                                .frame(maxWidth: .infinity)
-                                .background(.white)
-                                .zIndex(1)
-                                .id(day.id)
+                                Color.clear.frame(height: 12)
                             }
-                        }
-                    }
-                }
-                .scrollIndicators(.hidden)
-                .background(.white)
-                .safeAreaPadding(.bottom, CaptureDock.clearance)
-                // The week stays put above the days: it follows the day in view,
-                // and a tap on a day goes to it.
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if days.count > 1, let picked = lane.picked(in: days) {
-                        WeekStrip(days: days, selected: picked) { id in
-                            Haptics.selection()
-                            lane.jumping = true
-                            lane.current = id
-                            withAnimation(.spring(response: 0.5, dampingFraction: 0.92)) {
-                                proxy.scrollTo(id, anchor: .top)
+                            .padding(.horizontal, LM.page)
+                        } header: {
+                            // Full width and opaque, so cards scrolling under it never show at the edges.
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(day.title)
+                                    .font(.lm(.title3, .semibold))
+                                    .foregroundStyle(LM.ink)
+                                Text(day.date)
+                                    .font(.lm(.subheadline))
+                                    .foregroundStyle(LM.ink3)
+                                Spacer()
                             }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { lane.jumping = false }
-                        }
-                        .padding(.horizontal, LM.page)
-                        .padding(.top, 4)
-                        .padding(.bottom, 8)
-                        .background(.white)
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY.rounded() } action: { y in
-                            lane.edge = y
+                            .padding(.horizontal, LM.page)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity)
+                            .background(.white)
+                            .zIndex(1)
+                            .id(day.id)
                         }
                     }
                 }
             }
+            .scrollIndicators(.hidden)
+            .background(.white)
+            .safeAreaPadding(.bottom, CaptureDock.clearance)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { BackItem(title: "Memory Lane", action: onBack) }
             // A solid bar: the art scrolling under it was tinting the title white.

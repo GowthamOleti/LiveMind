@@ -38,11 +38,8 @@ struct RootView: View {
     @State private var askTapped = false
     /// Every tap on Ask sends Brink's ripple through the page, out from the pill.
     @State private var ripple: RippleShot?
-    /// Track the Home scroll position for the header fade and day navigation.
+    /// Track the Home scroll position for the header fade.
     @State private var bandScroll = BandScroll()
-    /// The quick action in view, and the one whose page of steps is open.
-    @State private var quickAt: LiveItem.ID?
-    @State private var chainPage: LiveItem?
     /// Opened from the Home header.
     @State private var notifications = false
     @State private var calendar = false
@@ -50,34 +47,6 @@ struct RootView: View {
     @State private var rightNow = false
     /// Ask was held, not tapped. Letting go of that hold is not a tap on Ask.
     @State private var heldAsk = false
-    /// The capture strip is on screen, at the bottom.
-    private var strip: Bool { tab != .ask && !keyboardUp }
-    /// Room pages leave at the bottom for the strip when it is down there.
-    private var lowRoom: CGFloat { strip ? CaptureDock.height + quickRoom + (quicks.isEmpty ? Self.lowTop : 12) - Self.lowDrop : 0 }
-    /// Room between the page's foot and the strip when it is down there.
-    private static let lowTop: CGFloat = 10
-    /// How far the strip drops into the bottom safe area when it is down there.
-    private static let lowDrop: CGFloat = 12
-    /// How far Ask is lifted to sit above the strip when the strip is at the bottom.
-    private var askLift: CGFloat { lowRoom > 0 ? lowRoom + 8 : 0 }
-
-    /// Tasks the running capture has found that nobody has dealt with, newest
-    /// first. Each gets a small card under the strip.
-    private var quicks: [LiveItem] {
-        guard strip, log.active, log.capture != .summarizing,
-              showing == .capture || playback.memory == nil else { return [] }
-        // Highest priority first. Within a priority, work an agent can do for you
-        // leads (a message to send, something for the calendar), then a word of
-        // yours, then a new voice; and within those, the newest first.
-        let open = Array(log.current.filter { $0.kind == .task && !$0.done }.reversed())
-        return open.enumerated()
-            .sorted { ($0.element.priority.rawValue, $0.element.rank, $0.offset) < ($1.element.priority.rawValue, $1.element.rank, $1.offset) }
-            .map(\.element)
-    }
-    /// Room the band keeps for those cards: as tall as the one in view.
-    private var quickRoom: CGFloat { QuickActions.room(quicks, at: quickAt) }
-
-
     var body: some View {
         ZStack(alignment: .leading) {
             LM.paper.ignoresSafeArea()
@@ -113,7 +82,6 @@ struct RootView: View {
         .sheet(item: Binding(get: { log.handoff }, set: { log.handoff = $0 })) { item in
             DoItWithSheet(item: item, log: log)
         }
-        .sheet(item: $chainPage) { item in ChainPage(item: item, log: log) }
         .fullScreenCover(isPresented: $lock) {
             LockScreenPreview(log: log, date: "\(moment.day), December \(moment.date.split(separator: " ").dropFirst().first ?? "11")",
                               clock: moment.clock,
@@ -138,29 +106,11 @@ struct RootView: View {
         }
     }
 
-    /// What hangs off the strip: the open capture card, or the quick actions.
-    @ViewBuilder private var underStrip: some View {
-        if menu {
-            StripPanel(log: log, playback: playback, showing: $showing,
-                       onFile: file,
-                       onClose: closeMenu)
-                .padding(.horizontal, 12)
-                .transition(.opacity.combined(with: .offset(y: 24)))
-        } else if !quicks.isEmpty {
-            QuickActions(items: quicks, log: log, at: $quickAt,
-                         onAct: { log.act(on: $0) },
-                         onOpen: { Haptics.light(); openMenu() },
-                         onSteps: { chainPage = $0 })
-                .transition(.opacity.combined(with: .offset(y: 10)))
-        }
-    }
-
     private var main: some View {
         ZStack(alignment: .bottom) {
             ZStack {
                 page(.today) {
                     HomeView(items: $items, opened: $opened, moment: $moment, band: bandScroll, log: log,
-                             onGo: go,
                              onSheet: { sheet = $0 },
                              onSearch: { search = true },
                              onLockScreen: { lock = true },
@@ -173,8 +123,6 @@ struct RootView: View {
                 page(.projects) { ProjectsView(onBack: { go(.today) }) }
                 page(.ask) { AskView(log: log, typeOnOpen: askTyping, onBack: { askTyping = false; go(.today) }) }
             }
-            // With the strip at the bottom, pages end above it.
-            .padding(.bottom, lowRoom)
             // While a ripple runs, its picture of the page stands in for the page.
             .opacity(ripple == nil ? 1 : 0)
             .background(LM.paper.ignoresSafeArea())
@@ -188,7 +136,7 @@ struct RootView: View {
 
             // The tide under the Ask pill. On Ask it is only there while it finishes arriving.
             if !keyboardUp, tab != .ask || tide.phase != .idle {
-                TideBackdrop(engine: tide, stripCentre: AskPill.centre + askLift)
+                TideBackdrop(engine: tide, stripCentre: AskPill.centre)
                     .transition(.opacity)
             }
 
@@ -199,98 +147,61 @@ struct RootView: View {
                 .onTapGesture { closeMenu() }
                 .allowsHitTesting(menu)
 
-            if tab != .ask, !keyboardUp {
-                VStack(spacing: 0) {
-                    // At the bottom, what hangs off the strip sits on top of it.
-                    underStrip
-                    CaptureDock(log: log, playback: playback, showing: showing,
-                                onPanel: { menu ? closeMenu() : openMenu() })
-                }
-                .padding(.top, menu || !quicks.isEmpty ? 12 : Self.lowTop)
-                // Down there the strip sits a little into the bottom edge, so it
-                // is not left high in the band.
-                .padding(.bottom, -Self.lowDrop)
-                // Down there it is the same strip: a black band across the bottom
-                // of the screen, with the page ending in round corners above it.
-                .background {
-                    CaptureDock.chrome
-                        .ignoresSafeArea(edges: .bottom)
-                }
-                // A voice being heard lights the screen's edge behind the strip.
-                .overlay {
-                    Color.clear
-                        .overlay(alignment: .bottom) {
-                            VoiceGlow(on: log.capture == .capturing && !menu, reach: 104, fromTop: false)
-                        }
-                        .ignoresSafeArea(edges: .bottom)
-                        .allowsHitTesting(false)
-                        .blendMode(.plusLighter)
-                }
-                .overlay(alignment: .top) {
-                    PageFoot(radius: CaptureDock.cardRadius)
-                        .fill(CaptureDock.chrome, style: FillStyle(eoFill: true))
-                        .frame(height: CaptureDock.cardRadius)
-                        .offset(y: -CaptureDock.cardRadius)
-                        .allowsHitTesting(false)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                // The strip steps back while Ask is arriving, so nothing floats over it.
-                .opacity(tide.phase == .sending || tide.phase == .success ? 0 : 1)
-                .animation(.easeOut(duration: 0.22), value: tide.phase)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-
             if tab != .ask {
-                // Ask: tap it, or pull it up.
-                // A tap plays the same lift a pull does. Ask opens where it lands.
-                AskPill {
-                    if heldAsk { heldAsk = false; return }
-                    closeMenu()
-                    if UIAccessibility.isReduceMotionEnabled {
-                        askTyping = true
-                        go(.ask)
-                    } else if tide.phase != .idle {
-                        // Already lifting. If the page is away, the keyboard
-                        // waits for it here too.
-                        if tide.bandOpacity > 0.5 { askTyping = true } else { askTapped = true }
-                        go(.ask)
-                    } else {
-                        askTapped = true
-                        // The lift needs the whole screen: no keyboard under it.
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        sendRipple()
-                        tide.send()
-                    }
+                if menu {
+                    StripPanel(log: log, playback: playback, showing: $showing,
+                               onFile: file, onClose: closeMenu)
+                        .padding(.horizontal, 12)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-                    heldAsk = true
-                    openRightNow()
-                    after(1) { heldAsk = false }
-                })
-                .highPriorityGesture(liftGesture)
-                .modifier(TideLift(engine: tide))
-                .accessibilityAction(named: "What can I do right now") { openRightNow() }
-                .padding(.bottom, 6 + askLift)
+
+                HStack(spacing: CaptureDock.gap) {
+                    AskPill {
+                        if heldAsk { heldAsk = false; return }
+                        closeMenu()
+                        if UIAccessibility.isReduceMotionEnabled {
+                            askTyping = true
+                            go(.ask)
+                        } else if tide.phase != .idle {
+                            // Already lifting. If the page is away, the keyboard
+                            // waits for it here too.
+                            if tide.bandOpacity > 0.5 { askTyping = true } else { askTapped = true }
+                            go(.ask)
+                        } else {
+                            askTapped = true
+                            // The lift needs the whole screen: no keyboard under it.
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            sendRipple()
+                            tide.send()
+                        }
+                    }
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                        heldAsk = true
+                        openRightNow()
+                        after(1) { heldAsk = false }
+                    })
+                    .highPriorityGesture(liftGesture)
+                    .modifier(TideLift(engine: tide))
+                    .accessibilityAction(named: "What can I do right now") { openRightNow() }
+                    CaptureDock(log: log, playback: playback, showing: showing, onPanel: openMenu)
+                        .opacity(tide.phase == .idle ? 1 : 0)
+                        .animation(.easeOut(duration: 0.18), value: tide.phase)
+                        .allowsHitTesting(tide.phase == .idle)
+                }
+                .padding(.horizontal, LM.page)
+                .padding(.bottom, 6)
                 // The open capture card takes that place while it is up.
                 .opacity(keyboardUp || menu ? 0 : 1)
                 .allowsHitTesting(!menu)
-                .animation(.spring(response: 0.42, dampingFraction: 0.86), value: askLift)
                 .offset(y: keyboardUp ? 90 : 0)
                 .allowsHitTesting(!keyboardUp)
-                .accessibilityHidden(keyboardUp)
+                .accessibilityHidden(keyboardUp || menu)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
 
                 if !keyboardUp { TideFront(engine: tide) }
             }
         }
         .background(Color.white.ignoresSafeArea())
-        .animation(.spring(response: 0.45, dampingFraction: 0.86), value: quicks.map(\.id))
-        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: quickRoom)
-        // Where the tide rests follows Ask when the strip under it grows or goes.
-        .onChange(of: askLift) { old, new in tide.knobRest += Double(new - old) }
-        .onChange(of: quicks.count) { old, new in
-            if new > old { Haptics.light() }
-        }
         .onChange(of: log.active) { _, active in
             if active { showing = .capture } else if playback.memory == nil { closeMenu() }
         }
@@ -352,8 +263,8 @@ struct RootView: View {
     private func sendRipple() {
         guard let window = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow) else { return }
-        let pill = CGPoint(x: window.bounds.midX,
-                           y: window.bounds.height - window.safeAreaInsets.bottom - AskPill.centre - askLift)
+        let pill = CGPoint(x: window.bounds.midX - (CaptureDock.gap + CaptureDock.diameter) / 2,
+                           y: window.bounds.height - window.safeAreaInsets.bottom - AskPill.centre)
         guard let shot = RippleShot.take(from: pill) else { return }
         ripple = shot
         after(shot.duration) { if ripple?.id == shot.id { ripple = nil } }
@@ -434,7 +345,7 @@ struct HomeView: View {
     /// Tells the band how Home is scrolling.
     var band: BandScroll
     var log: LiveLog
-    var onGo: (AppTab) -> Void
+    @State private var folder: MemoryFolders.Folder?
     var onSheet: (PanelSheet) -> Void
     var onSearch: () -> Void
     var onLockScreen: () -> Void
@@ -443,24 +354,16 @@ struct HomeView: View {
     @Binding var notifications: Bool
 
     @State private var lastTriage: (item: Actionable, kind: Triage, index: Int)?
-    @State private var handled = 0
     @State private var doing: Actionable?
     @State private var openMemory: Memory?
-    /// The people to get in touch with, and which of them have had a nudge.
-    @State private var waiting = Mock.waiting
-    @State private var nudged: Set<Waiting.ID> = []
-    @State private var openWaiting: Waiting?
     /// A person picked in search.
     @State private var openPerson: Person?
     /// The whole inbox, on its own page.
     @State private var viewAll = false
-    @State private var position = ScrollPosition()
     /// Search: pull the page down past its top and it comes in. 0 is away, 1 is open.
     @State private var searchPull: CGFloat = 0
     @State private var searching = false
-    /// The day Memory Lane is on, for the week strip and the bar that floats over it.
-    @State private var lane = LaneScroll()
-    @Namespace private var zoom
+    @State private var selectedPing: PingDetail?
 
     /// The inbox as it stands at the moment being shown.
     private var inbox: [Actionable] {
@@ -470,18 +373,6 @@ struct HomeView: View {
     /// Nothing captured yet, nothing running: the invitation.
     private var showsPrompt: Bool {
         log.fresh && !log.active && log.finished.isEmpty && log.ready == nil && log.feed == .loaded
-    }
-
-    private var progress: Double {
-        guard !log.fresh else { return 0 }
-        let done = Double(2 + handled)
-        return done / (done + Double(inbox.count))
-    }
-
-    private var line: String {
-        if showsPrompt { return "Nothing captured yet." }
-        if log.fresh { return "What this capture finds lands here." }
-        return moment.line
     }
 
     var body: some View {
@@ -497,22 +388,15 @@ struct HomeView: View {
                     }
                     .padding(.top, 8)
                     .modifier(FadesUnderEdge(scroll: band))
-                    // Holding the headline brings up the prototype's controls.
-                    // The sentence sums up Important, so a tap on it ("3 more
-                    // tasks") opens the whole list.
-                    MomentMenu(moment: $moment, log: log, onLockScreen: onLockScreen, onTap: {
-                        guard log.feed == .loaded, !inbox.isEmpty else { return }
-                        Haptics.light()
-                        viewAll = true
-                    }) {
-                        showsPrompt ? HomeHeadline.firstOpen
-                            : log.fresh ? HomeHeadline.listening
-                            : HomeHeadline(moment: moment, inbox: inbox)
+                    MomentMenu(moment: $moment, log: log, onLockScreen: onLockScreen,
+                               onTap: { selectedPing = ContextHeadline(log: log, moment: moment).ping }, onTasks: { viewAll = true }) {
+                        ContextHeadline(log: log, moment: moment)
                     }
-                        .padding(.top, 14)
-                        .padding(.bottom, LM.section)
-                        // Fade out before the text slides under the page's edge.
-                        .modifier(FadesUnderEdge(scroll: band))
+                    .padding(.top, 22)
+                    .padding(.bottom, 20)
+                    .modifier(FadesUnderEdge(scroll: band))
+
+                    LiveActions(log: log)
 
                     if showsPrompt {
                         FirstOpenPrompt(onStart: { log.start() },
@@ -539,6 +423,9 @@ struct HomeView: View {
             }
             .compositingGroup()
             .blur(radius: searchPull * 12)
+            // Clip the scrolling layer at the safe area, including any search blur.
+            // Only the paper background should extend under the status bar.
+            .clipped()
             .overlay {
                 // A tap on the page puts search away.
                 Rectangle()
@@ -549,24 +436,8 @@ struct HomeView: View {
             }
             .scrollIndicators(.hidden)
             .background(LM.paper.ignoresSafeArea())
-            .scrollPosition($position)
             // Once the header has scrolled away, content dissolves under the page's edge.
-            .overlay(alignment: .top) { EdgeDissolve(scroll: band, hold: lane.stuck ? LaneBar.lift : 0) }
-            // Past the week strip, the week floats here and follows the day in view.
-            .overlay(alignment: .top) {
-                let on = lane.stuck && log.feed == .loaded && !showsPrompt
-                LaneBar(days: days, selected: lane.picked(in: days)) { show($0) }
-                    .padding(.horizontal, LM.page)
-                    .padding(.top, LaneBar.lift)
-                    .opacity(on ? 1 : 0)
-                    .scaleEffect(on ? 1 : 0.92, anchor: .top)
-                    .animation(.spring(response: 0.32, dampingFraction: 0.86), value: on)
-                    .allowsHitTesting(on)
-                    .accessibilityHidden(!on)
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY.rounded() } action: { y in
-                        lane.edge = y
-                    }
-            }
+            .overlay(alignment: .top) { EdgeDissolve(scroll: band) }
             .overlay(alignment: .top) {
                 HomeSearchBar(progress: $searchPull, isExpanded: $searching,
                               days: days, items: inbox,
@@ -580,9 +451,6 @@ struct HomeView: View {
                 geo.contentOffset.y + geo.contentInsets.top
             } action: { _, y in
                 band.update(y)
-            }
-            .onScrollPhaseChange { _, phase in
-                if phase == .interacting { lane.jumping = false }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 10) {
@@ -626,21 +494,40 @@ struct HomeView: View {
                              onDoIt: { doing = $0 },
                              onBack: { viewAll = false })
             }
+            .sheet(item: $selectedPing) { ping in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        HStack {
+                            Label(ping.kind, systemImage: ping.url == nil ? "waveform" : "text.magnifyingglass")
+                                .font(.lm(.headline))
+                            Spacer()
+                            Button("Close", systemImage: "xmark") { selectedPing = nil }
+                                .labelStyle(.iconOnly).frame(width: 44, height: 44)
+                        }
+                        Text(ping.headline).font(.display(23, .medium))
+                        if !ping.quote.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(ping.session).font(.lm(.footnote, .medium)).foregroundStyle(LM.ink2)
+                                Text("“\(ping.quote)”").font(.lm(.body))
+                            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(LM.paper, in: .rect(cornerRadius: 18))
+                        }
+                        if let url = ping.url {
+                            Link(destination: url) {
+                                HStack {
+                                    Text(ping.source)
+                                    Image(systemName: "arrow.up.right")
+                                }.font(.lm(.subheadline, .medium)).frame(minHeight: 44)
+                            }
+                        }
+                    }.padding(24).foregroundStyle(LM.ink)
+                }.presentationDetents([.medium, .large]).presentationBackground(Color.white)
+            }
             .sheet(item: $opened) { item in
                 ActionDetail(item: item, onComplete: { triage(item, .done) })
-                    .navigationTransition(.zoom(sourceID: item.id, in: zoom))
             }
             .sheet(item: $openMemory) { m in RecordingView(memory: m, dayLabel: "Today") }
             .sheet(item: $openPerson) { p in NavigationStack { PersonPage(person: p) } }
-            .sheet(item: $openWaiting) { item in
-                WaitingSheet(item: item, nudged: nudged.contains(item.id),
-                             onNudge: { withAnimation(.snappy) { _ = nudged.insert(item.id) } },
-                             onGotIt: {
-                                 withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) {
-                                     waiting.removeAll { $0.id == item.id }
-                                 }
-                             })
-            }
             .sheet(isPresented: $notifications) {
                 NotificationsSheet(items: inbox, log: log) { item in
                     notifications = false
@@ -673,53 +560,24 @@ struct HomeView: View {
         case .failed:
             FeedError { Task { await reload() } }.transition(.opacity)
         case .loaded:
-            if !log.fresh {
-                SmartStack(items: inbox, style: log.important, namespace: zoom,
-                           onOpen: { opened = $0 },
-                           onTriage: triage,
-                           onDoIt: { doing = $0 },
-                           onViewAll: {
-                               Haptics.light()
-                               viewAll = true
-                           })
-                    .padding(.bottom, LM.section)
-                // Important is the task. This is the person: someone to call, to
-                // meet, or to chase. Ticking one off takes it away.
-                if !waiting.isEmpty {
-                    WaitingOnSection(items: waiting, nudged: nudged, onOpen: { item in
-                        Haptics.soft()
-                        openWaiting = item
-                    }, onDone: { item in
-                        withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) {
-                            waiting.removeAll { $0.id == item.id }
-                        }
-                    })
-                    .padding(.bottom, LM.section)
-                    .transition(.opacity)
+            MemoryFolders(onSearch: {
+                withAnimation(SearchPull.animation) {
+                    searchPull = 1
+                    searching = true
                 }
+            }, selection: $folder)
+            .padding(.top, 4)
+            .padding(.bottom, 24)
+            switch folder {
+            case nil:
+                MemoryLaneSection(days: days)
+            case .people:
+                PeopleList { openPerson = $0 }
+            case .projects:
+                ProjectCards()
+            case .digests:
+                DigestList(days: days) { log.ask = $0.askRequest }
             }
-            MemoryLaneSection(days: days, lane: lane,
-                              onSeeAll: { onGo(.memories) }, onPick: show, week: true)
-        }
-    }
-
-    private func show(_ day: DayDigest) {
-        guard let top = lane.tops[day.id] else { return }
-        Haptics.selection()
-        // Today rests with the week strip in view above it.
-        let first = day.id == days.last?.id
-        let from = first ? lane.sectionTop : top
-        // Clear of where content dissolves under the page's edge.
-        let lead: CGFloat = first ? 52 : LaneBar.lift + LaneBar.height + 14
-        let rest = lane.edge + lead
-        lane.jumping = true
-        lane.current = day.id
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.92)) {
-            position.scrollTo(y: max(0, band.y + from - rest))
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) {
-            lane.jumping = false
-            lane.read(days: days, line: lane.edge)
         }
     }
 
@@ -747,7 +605,6 @@ struct HomeView: View {
         guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
         withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) {
             items.remove(at: index)
-            handled += 1
             lastTriage = (item, kind, index)
         }
         if kind == .done, let live = log.items.first(where: { $0.title == item.title }) {
@@ -768,7 +625,6 @@ struct HomeView: View {
         }
         withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) {
             items.insert(last.item, at: min(last.index, items.count))
-            handled -= 1
             lastTriage = nil
         }
     }

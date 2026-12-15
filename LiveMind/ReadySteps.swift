@@ -285,6 +285,7 @@ struct ReadySheet: View {
         .padding(.bottom, 6)
         .background(.white)
         .presentationDetents([.height(height)])
+        .presentationBackground(Color.white)
         .presentationCornerRadius(40)
     }
 

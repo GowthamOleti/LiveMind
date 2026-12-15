@@ -71,98 +71,114 @@ struct HomeHeadline: View {
     }
 }
 
-extension HomeHeadline {
-    /// Nothing has been captured yet.
-    static let firstOpen = HomeHeadline(parts: [
-        .quiet("Hey Gowtham, nothing here yet. "), .ink("Start a capture"), .quiet(" & what needs you lands here.")
-    ])
+/// The day stays in view even when a new capture starts.
+struct PingDetail: Identifiable {
+    let id = UUID()
+    let kind: String
+    let headline: String
+    let session: String
+    let quote: String
+    let source: String
+    let url: URL?
+}
 
-    /// A first capture is running.
-    static let listening = HomeHeadline(parts: [
-        .quiet("Hey Gowtham, LiveMind is listening. "), .ink("What it finds"), .quiet(" lands here as you talk.")
-    ])
+struct ContextHeadline: View {
+    let log: LiveLog
+    let moment: Moment
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The moment, said in a sentence. Friday is made from what is in
-    /// Important; the weekend's moments have their own words.
-    init(moment: Moment, inbox: [Actionable]) {
-        switch moment.id {
-        case "fri-pm":
-            self.init(parts: [.quiet("Hey Gowtham, work's done. "), .face(People.meera), .quiet(" Meera has you "),
-                              .ink("tomorrow at 8"), .quiet(" & "), .ink("Kochi is Sunday.")])
-        case "sat-pm":
-            self.init(parts: [.quiet("Hey Gowtham, tonight is "), .face(People.meera), .quiet(" Meera at "),
-                              .ink("Toit, 8 PM"), .quiet(" & you "), .ink("fly to Kochi tomorrow.")])
-        case "sun-am":
-            self.init(parts: [.quiet("Morning Gowtham, nothing needs you until "), .ink("11:45"), .quiet(". "),
-                              .face(People.rahul), .quiet(" Rahul meets you "), .ink("in Kochi.")])
-        case "sun-noon":
-            self.init(parts: [.quiet("Time to go, Gowtham. "), .ink("Cab at 11:45"), .quiet(", checked in & "),
-                              .face(People.rahul), .quiet(" Rahul is "), .ink("at arrivals.")])
+    var ping: PingDetail {
+        let session = log.session?.title ?? "Conversation"
+        let quote = log.active ? log.heard : ""
+        if quote.localizedCaseInsensitiveContains("Granola") {
+            return PingDetail(kind: "Competitor insight",
+                              headline: "Granola lets teams tailor meeting notes with custom templates.",
+                              session: session, quote: quote, source: "Granola · Getting started",
+                              url: URL(string: "https://docs.granola.ai/help-center/getting-started/granola-101"))
+        }
+        if quote.localizedCaseInsensitiveContains("Otter only sends a transcript") {
+            return PingDetail(kind: "Fact check",
+                              headline: "Otter can also email meeting summaries with action items.",
+                              session: session, quote: quote, source: "Otter · Meeting summaries",
+                              url: URL(string: "https://help.otter.ai/hc/en-us/articles/9156381229079-Meeting-Summary-Overview"))
+        }
+        return PingDetail(kind: "Live ping", headline: briefing, session: session,
+                          quote: quote, source: "", url: nil)
+    }
+
+    private var briefing: String {
+        if log.fresh { return "Capture your next meeting to track decisions and follow-ups." }
+        switch moment {
+        case Moments.workday:
+            return "Standup at 9. The Home redesign is on the agenda for your 11 AM design sync."
+        case Moments.meeting where log.phase == .during:
+            let topic = log.discussion?.topic.lowercased() ?? ""
+            if topic.contains("onboarding") {
+                return "Your notes suggest leading with the benefit on screen two."
+            }
+            if topic.contains("review") {
+                return "Monday’s review starts at 10. You’ll be in Kochi."
+            }
+            if topic.contains("home") {
+                return "The design sync paired Smart Stack and Memory Lane for January."
+            }
+            if log.current.contains(where: { $0.newVoice != nil }) {
+                return "Sana from research joined the roadmap sync."
+            }
+            return "Roadmap sync ends at 3:45. The Home PRD is due Monday."
+        case Moments.meeting, Moments.gym:
+            if log.stage == .handled {
+                return "Aradhana is in the loop for Monday’s Home review."
+            }
+            return "Daniel needs a one-page brief on the Home redesign for Monday’s review."
+        case Moments.date:
+            return "Monday’s review covers Smart Stack and Memory Lane, the two parts of the Home redesign."
+        case Moments.sunday, Moments.flight:
+            return "Leadership reviews the Home PRD tomorrow at 10 AM. You can join remotely."
         default:
-            self.init(inbox: inbox)
+            return "What’s the focus for your next meeting?"
         }
     }
 
-    /// The two things that matter most, each with its picture, then how many
-    /// more there are behind a stack of theirs:
-    /// "you fly Sunday to Kochi, Daniel wants the PRD & 3 more tasks."
-    init(inbox: [Actionable]) {
-        let named = Self.clauses.filter { clause in inbox.contains { $0.title.hasPrefix(clause.key) } }.prefix(2)
-        let rest = inbox.filter { item in !named.contains { item.title.hasPrefix($0.key) } }
-        let more: [Part] = [.stack(rest.prefix(3).map(Self.mark)),
-                            .ink(" \(rest.count) more task\(rest.count == 1 ? "" : "s")")]
-
-        var parts: [Part] = [.quiet("Hey Gowtham, ")]
-        switch (named.count, rest.isEmpty) {
-        case (0, true):
-            parts += [.ink("nothing needs you"), .quiet(" right now. Enjoy the quiet")]
-        case (0, false):
-            parts += [.stack(rest.prefix(3).map(Self.mark)),
-                      .ink(" \(rest.count) task\(rest.count == 1 ? "" : "s")"),
-                      .quiet(rest.count == 1 ? " needs you" : " need you")]
-        case (1, true):
-            parts += named[0].parts
-        case (1, false):
-            parts += named[0].parts + [.quiet(" & ")] + more
-        case (_, true):
-            parts += named[0].parts + [.quiet(" & ")] + named[1].parts
-        default:
-            parts += named[0].parts + [.quiet(", ")] + named[1].parts + [.quiet(" & ")] + more
+    var body: some View {
+        let briefing = ping.headline
+        VStack(alignment: .leading, spacing: 7) {
+            Text(moment == Moments.flight ? "Good morning, Gowtham" : moment.greeting)
+                .font(.lm(.subheadline, .medium))
+                .foregroundStyle(LM.ink2)
+            let chevron = Text(Image(systemName: "chevron.right"))
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(LM.ink2)
+                .baselineOffset(2)
+            Text("\(briefing)\u{00A0}\(chevron)")
+                .accessibilityLabel(Text(briefing))
+                .font(.display(23, .medium))
+                .tracking(-0.5)
+                .foregroundStyle(LM.ink)
+                .lineSpacing(2)
+                .accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: false, vertical: true)
+                .keyframeAnimator(initialValue: CGFloat(-1), trigger: briefing) { content, x in
+                    content.overlay {
+                        if !reduceMotion {
+                            GeometryReader { g in
+                                LinearGradient(colors: [.clear, .indigo, .purple, .blue, .clear],
+                                               startPoint: .leading, endPoint: .trailing)
+                                    .offset(x: x * g.size.width)
+                            }.mask(content)
+                        }
+                    }
+                } keyframes: { _ in
+                    MoveKeyframe(CGFloat(-1))
+                    LinearKeyframe(CGFloat(1), duration: 1.25)
+                }
         }
-        self.init(parts: parts + [.ink(".")])
-    }
-
-    /// What the headline says about one thing in Important.
-    private struct Clause {
-        /// How the thing's title starts.
-        let key: String
-        let mark: InlineFace.Mark
-        let parts: [Part]
-    }
-
-    /// In the order the headline reaches for them.
-    private static let clauses: [Clause] = [
-        Clause(key: "Flight to Kochi", mark: .symbol("airplane"),
-               parts: [.quiet("you "), .ink("fly Sunday to\u{00A0}"), .symbol("airplane"), .ink(" Kochi")]),
-        Clause(key: "Write the home PRD", mark: .person(People.daniel),
-               parts: [.face(People.daniel), .quiet(" Daniel wants "), .ink("the\u{00A0}PRD")]),
-        Clause(key: LiveLog.actionTitle, mark: .person(People.aradhana),
-               parts: [.face(People.aradhana), .quiet(" Aradhana needs "), .ink("a heads-up")]),
-        Clause(key: "Send Kunal", mark: .person(People.kunal),
-               parts: [.face(People.kunal), .quiet(" Kunal needs "), .ink("your notes")]),
-        Clause(key: Mock.boardTitle, mark: .person(People.anmol),
-               parts: [.quiet("the "), .ink("board review"), .quiet(" left "), .ink("5 follow-ups")]),
-        Clause(key: "Take Meera", mark: .person(People.meera),
-               parts: [.face(People.meera), .quiet(" Meera wants "), .ink("date night")]),
-        Clause(key: "Book a stay", mark: .person(People.rahul),
-               parts: [.quiet("you need "), .ink("a stay in Kochi")])
-    ]
-
-    /// The circle that stands for a thing: who it is with, or what it is.
-    private static func mark(_ item: Actionable) -> InlineFace.Mark {
-        if let clause = clauses.first(where: { item.title.hasPrefix($0.key) }) { return clause.mark }
-        if let person = item.people.first { return .person(person) }
-        return .symbol(item.route != nil ? "airplane" : item.source.symbol)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
+        .contentTransition(.opacity)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: briefing)
+        .accessibilityElement(children: .combine)
     }
 }
 
