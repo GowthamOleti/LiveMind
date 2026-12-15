@@ -142,40 +142,21 @@ struct ContextHeadline: View {
 
     var body: some View {
         let briefing = ping.headline
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(spacing: 5) {
             Text(moment == Moments.flight ? "Good morning, Gowtham" : moment.greeting)
                 .font(.lm(.subheadline, .medium))
                 .foregroundStyle(LM.ink2)
-            let chevron = Text(Image(systemName: "chevron.right"))
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(LM.ink2)
-                .baselineOffset(2)
-            Text("\(briefing)\u{00A0}\(chevron)")
-                .accessibilityLabel(Text(briefing))
-                .font(.display(23, .medium))
-                .tracking(-0.5)
-                .foregroundStyle(LM.ink)
-                .lineSpacing(2)
-                .accessibilityAddTraits(.isHeader)
-                .fixedSize(horizontal: false, vertical: true)
-                .keyframeAnimator(initialValue: CGFloat(-1), trigger: briefing) { content, x in
-                    content.overlay {
-                        if !reduceMotion {
-                            GeometryReader { g in
-                                LinearGradient(colors: [.clear, .indigo, .purple, .blue, .clear],
-                                               startPoint: .leading, endPoint: .trailing)
-                                    .offset(x: x * g.size.width)
-                            }.mask(content)
-                        }
-                    }
-                } keyframes: { _ in
-                    MoveKeyframe(CGFloat(-1))
-                    LinearKeyframe(CGFloat(1), duration: 1.25)
-                }
+            PingMessage(message: briefing)
+                .id(briefing)
+                .transition(.opacity)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 18)
+        .padding(.top, 30)
+        .padding(.bottom, 18)
+        .glassEffect(.regular.interactive(), in: PingBubble())
         .contentTransition(.opacity)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: briefing)
         .accessibilityElement(children: .combine)

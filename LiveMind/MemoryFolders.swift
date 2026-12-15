@@ -4,10 +4,13 @@ import SwiftUI
 struct MemoryFolders: View {
     let onSearch: () -> Void
     @Binding var selection: Folder?
+    let hasTasks: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Folder: String, CaseIterable, Identifiable {
-        case people = "People", projects = "Projects", digests = "Digests"
+        case tasks = "Tasks", people = "People", projects = "Projects", digests = "Digests"
         var id: String { rawValue }
+        static var customizable: [Folder] { allCases.filter { $0 != .tasks } }
     }
 
     @AppStorage("memoryFolderOrder") private var order = "People,Projects,Digests"
@@ -15,8 +18,8 @@ struct MemoryFolders: View {
     @State private var editing = false
 
     private var folders: [Folder] {
-        let saved = order.split(separator: ",").compactMap { Folder(rawValue: String($0)) }
-        return saved + Folder.allCases.filter { !saved.contains($0) }
+        let saved = order.split(separator: ",").compactMap { Folder(rawValue: String($0)) }.filter { $0 != .tasks }
+        return saved + Folder.customizable.filter { !saved.contains($0) }
     }
 
     private var excluded: Set<String> { Set(hidden.split(separator: ",").map(String.init)) }
@@ -47,11 +50,16 @@ struct MemoryFolders: View {
 
     private var pills: some View {
         HStack(spacing: 10) {
+            if hasTasks {
+                pill(.tasks)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.7, anchor: .leading).combined(with: .opacity))
+            }
             pill(nil)
             ForEach(folders.filter { !excluded.contains($0.rawValue) }) { folder in
                 pill(folder)
             }
         }
+        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.85), value: hasTasks)
         .foregroundStyle(LM.ink)
         .buttonStyle(BrinkPressStyle())
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -124,7 +132,7 @@ struct MemoryFolders: View {
                     Text("Tap to show or hide a folder. Drag to reorder.")
                 }
                 Button("Reset to default") {
-                    order = Folder.allCases.map(\.rawValue).joined(separator: ",")
+                    order = Folder.customizable.map(\.rawValue).joined(separator: ",")
                     hidden = ""
                 }
             }

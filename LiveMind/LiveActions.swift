@@ -5,19 +5,21 @@ struct LiveActions: View {
     let log: LiveLog
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var beamVisible = false
-    @State private var showAll = false
+    @Binding var showAll: Bool
+    let folder: MemoryFolders.Folder?
     @State private var listSelection: LiveItem?
     @State private var selected: LiveItem?
     @State private var pending: LiveItem?
+    @State private var openSwipe: String?
 
     private var tasks: [LiveItem] { log.pendingCues }
 
     var body: some View {
         let actions = tasks
-        let visible = actions.prefix(2)
+        let visible = actions.prefix(folder == .tasks ? actions.count : 2)
         let motion: Animation = reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.4, dampingFraction: 0.88)
         Group {
-            if !actions.isEmpty {
+            if !actions.isEmpty && (folder == .tasks || folder == nil) {
                 VStack(spacing: 0) {
                     ForEach(visible) { item in
                         if item.id != actions.first?.id {
@@ -26,7 +28,7 @@ struct LiveActions: View {
                         row(item)
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
                     }
-                    if actions.count > 2 {
+                    if actions.count > visible.count {
                         Divider()
                         Button {
                             Haptics.selection()
@@ -48,7 +50,7 @@ struct LiveActions: View {
                 .foregroundStyle(LM.ink)
                 .padding(.horizontal, 16)
                 .padding(.top, 5)
-                .padding(.bottom, actions.count > 2 ? 0 : 5)
+                .padding(.bottom, actions.count > visible.count ? 0 : 5)
                 .softCard(radius: 26)
                 .borderBeam(border: .white, beam: [.green, .blue, .pink, .orange, .indigo],
                             beamBlur: 15, cornerRadius: 26, isEnabled: beamVisible && !reduceMotion)
@@ -74,6 +76,8 @@ struct LiveActions: View {
         .onChange(of: actions.isEmpty) { _, empty in
             if empty { showAll = false }
         }
+        .onChange(of: showAll) { openSwipe = nil }
+        .onChange(of: folder) { openSwipe = nil }
         .sheet(item: $selected, onDismiss: performPending) { detail($0) }
         .sheet(isPresented: $showAll, onDismiss: performPending) {
             VStack(spacing: 0) {
@@ -132,6 +136,10 @@ struct LiveActions: View {
 
     private func row(_ item: LiveItem) -> some View {
         Button {
+            if openSwipe != nil {
+                withAnimation(.snappy) { openSwipe = nil }
+                return
+            }
             Haptics.soft()
             if showAll { listSelection = item } else { selected = item }
         } label: {
@@ -142,9 +150,17 @@ struct LiveActions: View {
                         .font(.lm(.callout, .medium))
                         .tracking(-0.25)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(item.speaker?.name ?? "You")
-                        .font(.lm(.footnote))
-                        .foregroundStyle(LM.ink2)
+                    HStack(spacing: 5) {
+                        Text(item.speaker?.name ?? "You")
+                        if let positive = item.relevant {
+                            Image(systemName: positive ? "hand.thumbsup.fill" : "hand.thumbsdown.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(positive ? Color.blue : .orange)
+                                .accessibilityLabel(positive ? "Relevant" : "Irrelevant")
+                        }
+                    }
+                    .font(.lm(.footnote))
+                    .foregroundStyle(LM.ink2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Text(item.chain.isEmpty ? "Review" : "\(item.chain.count) steps")
@@ -159,9 +175,7 @@ struct LiveActions: View {
         }
         .buttonStyle(BrinkPressStyle())
         .accessibilityHint("Review this suggestion")
-        .contextMenu {
-            Button("Mark as done", systemImage: "checkmark") { log.setDone(item.id) }
-        }
+        .modifier(CueSwipe(item: item, log: log, openID: $openSwipe))
     }
 
     private func review(_ item: LiveItem) -> some View {

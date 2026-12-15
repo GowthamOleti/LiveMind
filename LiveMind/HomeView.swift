@@ -346,6 +346,7 @@ struct HomeView: View {
     var band: BandScroll
     var log: LiveLog
     @State private var folder: MemoryFolders.Folder?
+    @Environment(\.accessibilityReduceMotion) private var reduceFolderMotion
     var onSheet: (PanelSheet) -> Void
     var onSearch: () -> Void
     var onLockScreen: () -> Void
@@ -363,6 +364,7 @@ struct HomeView: View {
     /// Search: pull the page down past its top and it comes in. 0 is away, 1 is open.
     @State private var searchPull: CGFloat = 0
     @State private var searching = false
+    @State private var showingCues = false
     @State private var selectedPing: PingDetail?
 
     /// The inbox as it stands at the moment being shown.
@@ -386,23 +388,58 @@ struct HomeView: View {
                                            ("bell", "Notifications", { Haptics.light(); notifications = true })])
                             .matchedTransitionSource(id: "calendar", in: bar)
                     }
-                    .padding(.top, 8)
+                    .frame(height: 68)
+                    .overlay {
+                        KleeCharacter(mood: log.active ? KleeMood.listening : KleeMood.idle, interactive: false)
+                            .frame(width: 96, height: 96)
+                            .offset(y: -22)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                    .overlay {
+                        if log.active && log.capture != .summarizing {
+                            KleeThought(count: log.pendingCues.count) {
+                                Haptics.light()
+                                if log.pendingCues.isEmpty {
+                                    selectedPing = ContextHeadline(log: log, moment: moment).ping
+                                } else {
+                                    showingCues = true
+                                }
+                            }
+                            .offset(x: -58, y: -7)
+                        }
+                    }
                     .modifier(FadesUnderEdge(scroll: band))
                     MomentMenu(moment: $moment, log: log, onLockScreen: onLockScreen,
                                onTap: { selectedPing = ContextHeadline(log: log, moment: moment).ping }, onTasks: { viewAll = true }) {
                         ContextHeadline(log: log, moment: moment)
                     }
-                    .padding(.top, 22)
-                    .padding(.bottom, 20)
+                    .padding(.bottom, 18)
                     .modifier(FadesUnderEdge(scroll: band))
 
-                    LiveActions(log: log)
+                    if !showsPrompt {
+                        MemoryFolders(onSearch: {
+                            withAnimation(SearchPull.animation) {
+                                searchPull = 1
+                                searching = true
+                            }
+                        }, selection: $folder, hasTasks: !log.pendingCues.isEmpty)
+                        .padding(.top, 4)
+                        .padding(.bottom, 20)
+                    }
+                    LiveActions(log: log, showAll: $showingCues, folder: folder)
+                        .onChange(of: log.pendingCues.isEmpty, initial: true) { _, empty in
+                            withAnimation(reduceFolderMotion ? nil : .snappy) {
+                                if !empty { folder = .tasks }
+                                else if folder == .tasks { folder = nil }
+                            }
+                        }
 
                     if showsPrompt {
                         FirstOpenPrompt(onStart: { log.start() },
                                         onConnect: { Haptics.light(); onSheet(.connections) })
                             .transition(.opacity)
-                    } else {
+                    } else if folder != .tasks {
                         feed
                     }
                 }
@@ -560,15 +597,9 @@ struct HomeView: View {
         case .failed:
             FeedError { Task { await reload() } }.transition(.opacity)
         case .loaded:
-            MemoryFolders(onSearch: {
-                withAnimation(SearchPull.animation) {
-                    searchPull = 1
-                    searching = true
-                }
-            }, selection: $folder)
-            .padding(.top, 4)
-            .padding(.bottom, 24)
             switch folder {
+            case .tasks:
+                EmptyView()
             case nil:
                 MemoryLaneSection(days: days)
             case .people:

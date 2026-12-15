@@ -66,6 +66,8 @@ struct LiveItem: Identifiable {
     var trigger: String? = nil
     /// Someone LiveMind has not heard before. The action is to add them.
     var newVoice: Person? = nil
+    var archived = false
+    var relevant: Bool?
     var done = false
 
     var button: String {
@@ -579,7 +581,7 @@ final class LiveLog {
     func found(in title: String) -> [LiveItem] { items.filter { $0.session == title } }
     var pendingCues: [LiveItem] {
         guard active, capture != .summarizing else { return [] }
-        return current.reversed().filter { $0.kind == .task && !$0.done }
+        return current.reversed().filter { $0.kind == .task && !$0.done && !$0.archived }
     }
 
     var current: [LiveItem] { session.map { found(in: $0.title) } ?? [] }
@@ -739,6 +741,16 @@ final class LiveLog {
     // MARK: Acting on what was found
 
     func item(_ id: String) -> LiveItem? { (items + mac).first { $0.id == id } }
+
+    func archiveCue(_ id: String) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        items[i].archived = true
+    }
+
+    func rateCue(_ id: String, relevant: Bool) {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return }
+        items[i].relevant = items[i].relevant == relevant ? nil : relevant
+    }
 
     func setDone(_ id: String, _ done: Bool = true) {
         withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
